@@ -9,7 +9,7 @@ internal sealed record DesktopRow(DesktopInfo? Desktop, Session? Session)
     public string State => Desktop is null ? "Saved" : Session?.RestorePending == true ? "Restore incomplete" : "Open";
 }
 
-internal sealed class SessionManager(SessionStore store)
+internal sealed class SessionManager(SessionStore store, BrowserBridge browser)
 {
     public DesktopRow[] List()
     {
@@ -116,13 +116,28 @@ internal sealed class SessionManager(SessionStore store)
             }
         }
 
+        foreach (var state in saved.Browsers ?? [])
+        {
+            try
+            {
+                var restored = await browser.Restore(state, desktop, target);
+                if (ExplorerWindows.ReadBrowser(restored.Handle) != restored || desktop.ForWindow(restored.Handle) != target ||
+                    !ExplorerWindows.ApplyLayout(restored.Handle, state.Layout))
+                    failures.Add("Browser window placement could not be restored.");
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                failures.Add($"{Path.GetFileName(state.Executable)} — {error.Message}");
+            }
+        }
+
         if (failures.Count != 0)
             throw new InvalidOperationException(Report("Restore incomplete. The saved session is still available.", failures));
 
         store.Put(saved with { DesktopId = target, RestorePending = false });
     }
 
-    public async Task Save(DesktopRow row, bool close)
+    public async Task<bool> Save(DesktopRow row, bool close, Func<bool>? confirmBrowserClose = null)
     {
         if (row.Desktop is not { } requested)
             throw new InvalidOperationException("Select an open desktop.");
@@ -137,38 +152,67 @@ internal sealed class SessionManager(SessionStore store)
         if (captured.Blockers.Length > 0)
             throw new InvalidOperationException(Report("These windows need a supported restore method before this desktop can be saved.", captured.Blockers));
 
+        var browserWindows = new List<BrowserCapture>();
+        foreach (var window in captured.Browsers)
+            browserWindows.Add(await browser.Capture(window, includeLayout: true));
+
+        if (close && browserWindows.Count > 0 && confirmBrowserClose?.Invoke() != true)
+            return false;
+
+        var browserStates = new List<BrowserState>();
+        foreach (var window in browserWindows)
+        {
+            var key = Guid.NewGuid();
+            await browser.Track(window, key);
+            browserStates.Add(new BrowserState(key, window.Profile, window.Window.Executable,
+                window.ProfileDirectory, window.Content, window.Layout!));
+        }
+
         var saved = new Session(row.Session?.Id ?? Guid.NewGuid(), current.Name, current.Id, current.Order,
-            captured.Explorer.Select(w => w.Folder).ToArray());
+            captured.Explorer.Select(w => w.Folder).ToArray(), Browsers: browserStates.ToArray());
         if (desktop.Current != current.Id)
             throw new InvalidOperationException("The desktop changed before the snapshot could be committed.");
 
         // An interrupted close leaves the catalog pointing at the surviving desktop and
         // exposes Retry Restore. It never resumes closing windows automatically.
         store.Put(saved with { RestorePending = close });
-        if (!close) return;
+        if (!close) return true;
 
         var remaining = captured.Explorer.ToList();
-        while (remaining.Count > 0)
+        while (remaining.Count > 0 || browserWindows.Count > 0)
         {
-            var candidate = remaining[0];
             if (desktop.Current != current.Id)
                 throw new InvalidOperationException("The desktop changed. The snapshot was saved. Closing stopped.");
 
             var live = explorer.Capture(current.Id, includeLayout: false);
-            bool inventoriesMatch = live.Blockers.Length == 0 && live.Explorer.Length == remaining.Count &&
-                remaining.All(expected => live.Explorer.Any(actual => Matches(expected, actual)));
-            if (!inventoriesMatch)
+            if (live.Blockers.Length != 0 || live.Explorer.Length != remaining.Count ||
+                !remaining.All(expected => live.Explorer.Any(actual => Matches(expected, actual))) ||
+                live.Browsers.Length != browserWindows.Count ||
+                !browserWindows.All(expected => live.Browsers.Contains(expected.Window)))
                 throw new InvalidOperationException("The windows changed after saving. Closing stopped and the snapshot is available.");
 
-            if (!explorer.RequestClose(candidate))
-                throw new InvalidOperationException($"Explorer did not accept the close request for {candidate.Folder.Path}.");
+            if (browserWindows.Count > 0)
+            {
+                var candidate = browserWindows[0];
+                var actual = await browser.Capture(candidate.Window, includeLayout: false);
+                if (actual.Profile != candidate.Profile || actual.BrowserId != candidate.BrowserId ||
+                    !actual.Content.Tabs.SequenceEqual(candidate.Content.Tabs) ||
+                    !actual.Content.Groups.SequenceEqual(candidate.Content.Groups) ||
+                    desktop.Current != current.Id || desktop.ForWindow(candidate.Window.Handle) != current.Id)
+                    throw new InvalidOperationException("Browser tabs or desktop membership changed. Closing stopped.");
 
-            var watch = Stopwatch.StartNew();
-            while (explorer.SameWindow(candidate) && watch.Elapsed < TimeSpan.FromSeconds(6))
-                await Task.Delay(100);
+                await CloseWindow(() => ExplorerWindows.RequestClose(candidate.Window),
+                    () => ExplorerWindows.ReadBrowser(candidate.Window.Handle) == candidate.Window,
+                    "The browser kept a window open. Check any prompts and retry the saved session.");
+                browserWindows.RemoveAt(0);
+                continue;
+            }
 
-            if (explorer.SameWindow(candidate))
-                throw new InvalidOperationException($"Explorer kept {candidate.Folder.Path} open. The desktop and snapshot were kept.");
+            var folder = remaining[0];
+            if (desktop.ForWindow(folder.Handle) != current.Id)
+                throw new InvalidOperationException("An Explorer window changed desktops. Closing stopped.");
+            await CloseWindow(() => explorer.RequestClose(folder), () => explorer.SameWindow(folder),
+                $"Explorer kept {folder.Folder.Path} open. The desktop and snapshot were kept.");
             remaining.RemoveAt(0);
         }
 
@@ -179,7 +223,7 @@ internal sealed class SessionManager(SessionStore store)
             throw new InvalidOperationException("The desktop changed. The snapshot was saved and the native desktop was kept.");
 
         var last = explorer.Capture(current.Id, includeLayout: false);
-        if (last.Explorer.Length != 0 || last.Blockers.Length != 0)
+        if (last.Explorer.Length != 0 || last.Browsers.Length != 0 || last.Blockers.Length != 0)
             throw new InvalidOperationException("A window is still open. The desktop and snapshot were kept.");
 
         desktop.Remove(current.Id, fallback);
@@ -187,6 +231,17 @@ internal sealed class SessionManager(SessionStore store)
             throw new InvalidOperationException("Windows kept the native desktop. The snapshot is available.");
 
         store.Put(saved with { DesktopId = null, RestorePending = false });
+        return true;
+    }
+
+    private static async Task CloseWindow(Func<bool> request, Func<bool> stillOpen, string message)
+    {
+        if (!request()) throw new InvalidOperationException(message);
+        var watch = Stopwatch.StartNew();
+        while (stillOpen() && watch.Elapsed < TimeSpan.FromSeconds(8))
+            await Task.Delay(100);
+
+        if (stillOpen()) throw new InvalidOperationException(message);
     }
 
     private static async Task SwitchTo(VirtualDesktops desktop, Guid target)

@@ -9,5 +9,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>WindowsSessions</AssemblyName>
+    <Version>0.2.0</Version>
   </PropertyGroup>
+  <ItemGroup>
+    <Content Include="../browser/**/*" LinkBase="browser" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
 </Project>

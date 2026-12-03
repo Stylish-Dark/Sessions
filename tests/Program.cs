@@ -52,6 +52,22 @@ try
         !SafeFolder.IsPath(@"\\server\share") && !SafeFolder.IsPath("file:///C:/folder") &&
         !SafeFolder.IsPath(null), "Folder argument policy");
 
+    var browserDirectory = Path.Combine(directory, "browser");
+    var browserStore = new SessionStore(browserDirectory);
+    var tabs = new BrowserTab[] { new("https://example.com/a", true, true, -1),
+        new("https://example.com/b", false, false, 3), new("windows-sessions:new-tab", false, false, -1) };
+    var content = new BrowserContent(tabs, [new BrowserGroup(3, "Work", "blue", true)]);
+    var browser = new BrowserState(Guid.NewGuid(), Guid.NewGuid(), @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        "Profile 1", content, layout);
+    Expect(browser.IsValid, "Browser snapshot validation");
+    browserStore.Put(session with { Browsers = [browser] });
+    var retrieved = browserStore.Load().Sessions.Single().Browsers!.Single();
+    Expect(retrieved.Profile == browser.Profile && retrieved.Content.Tabs.SequenceEqual(tabs) &&
+        retrieved.Content.Groups.SequenceEqual(content.Groups) && retrieved.Layout == layout, "Browser snapshot round trip");
+    Expect(!(content with { Tabs = [new BrowserTab("javascript:alert(1)", false, true, -1)], Groups = [] }).IsValid &&
+        !(content with { Groups = [] }).IsValid &&
+        !(browser with { ProfileDirectory = @"..\Other" }).IsValid, "Invalid browser URLs, groups and profiles rejected");
+
     Console.WriteLine("All Windows Sessions storage checks passed.");
 }
 finally

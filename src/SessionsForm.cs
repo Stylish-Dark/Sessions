@@ -62,7 +62,11 @@ internal sealed class SessionsForm : Form
             return Task.CompletedTask;
         }, "Ready"));
         save = Add("Save", () => WithSelection(row => manager.Save(row, false), "Session saved"));
-        close = Add("Save && Close", () => WithSelection(row => manager.Save(row, true), "Session saved and closed"));
+        close = Add("Save && Close", () => Selected is { } row ? Run(async () =>
+        {
+            bool closed = await manager.Save(row, true, ConfirmBrowserClose);
+            feedback.Text = closed ? "Session saved and closed" : "Close cancelled";
+        }, null) : Task.CompletedTask);
         delete = Add("Delete Save", () => WithSelection(row =>
         {
             if (MessageBox.Show(this, $"Delete the saved state for “{row.Name}”?", Text,
@@ -81,6 +85,7 @@ internal sealed class SessionsForm : Form
         tray.Text = Text;
         tray.ContextMenuStrip = new ContextMenuStrip();
         tray.ContextMenuStrip.Items.Add("Show Windows Sessions", null, (_, _) => ShowManager());
+        tray.ContextMenuStrip.Items.Add("Browser Setup", null, (_, _) => SetupBrowser());
         tray.ContextMenuStrip.Items.Add(exit);
         tray.DoubleClick += (_, _) => ShowManager();
         tray.Visible = true;
@@ -147,7 +152,7 @@ internal sealed class SessionsForm : Form
     private Task WithSelection(Func<DesktopRow, Task> action, string done) =>
         Selected is { } row ? Run(() => action(row), done) : Task.CompletedTask;
 
-    private async Task Run(Func<Task> action, string done)
+    private async Task Run(Func<Task> action, string? done)
     {
         if (busy) return;
         busy = true;
@@ -156,7 +161,7 @@ internal sealed class SessionsForm : Form
         try
         {
             await action();
-            feedback.Text = done;
+            if (done is not null) feedback.Text = done;
         }
         catch (Exception error)
         {
@@ -168,6 +173,30 @@ internal sealed class SessionsForm : Form
             busy = false;
             RefreshRows();
         }
+    }
+
+    private void SetupBrowser()
+    {
+        if (busy) return;
+        try
+        {
+            var folder = BrowserWire.RegisterHost();
+            ReopenForMessage($"In your browser's extensions settings, enable Developer mode and load this folder as an unpacked extension:{Environment.NewLine}{Environment.NewLine}{folder}");
+        }
+        catch (Exception error)
+        {
+            ReopenForMessage(error.Message);
+        }
+    }
+
+    private bool ConfirmBrowserClose()
+    {
+        RecreateManagerWindowOnCurrentDesktop(duringOperation: true);
+        if (!Visible) Show();
+        Activate();
+        return MessageBox.Show(this,
+            "Browser tabs reopen from their addresses. Save page drafts and finish uploads, downloads or ongoing work before closing. Navigation history and Opera workspace assignments are unavailable.",
+            Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
     }
 
     private void ReopenForMessage(string message)

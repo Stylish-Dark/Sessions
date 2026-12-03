@@ -7,7 +7,7 @@ using System.Windows.Automation;
 namespace WindowsSessions;
 
 internal sealed record ExplorerWindow(nint Handle, uint ProcessId, uint ThreadId, FolderState Folder);
-internal sealed record DesktopCapture(ExplorerWindow[] Explorer, string[] Blockers);
+internal sealed record DesktopCapture(ExplorerWindow[] Explorer, BrowserHandle[] Browsers, string[] Blockers);
 
 internal sealed class ExplorerWindows(VirtualDesktops desktops)
 {
@@ -19,6 +19,7 @@ internal sealed class ExplorerWindows(VirtualDesktops desktops)
         bool isCurrent = desktops.Current == desktop;
         var folders = new List<ExplorerWindow>();
         var blockers = new List<string>();
+        var browsers = new List<BrowserHandle>();
         var shellFolders = ReadShellFolders();
 
         foreach (var handle in TopWindows())
@@ -43,6 +44,11 @@ internal sealed class ExplorerWindows(VirtualDesktops desktops)
                 continue;
             }
 
+            if (windowClass == "Chrome_WidgetWin_1" && ReadBrowser(handle) is { } browser)
+            {
+                browsers.Add(browser);
+                continue;
+            }
             if (windowClass != "CabinetWClass" || !shellFolders.TryGetValue(handle, out var paths))
             {
                 blockers.Add(Label(handle, windowClass));
@@ -65,7 +71,7 @@ internal sealed class ExplorerWindows(VirtualDesktops desktops)
             folders.Add(new ExplorerWindow(handle, process, thread, new FolderState(paths[0]!, layout)));
         }
 
-        return new DesktopCapture(folders.ToArray(), blockers.ToArray());
+        return new DesktopCapture(folders.ToArray(), browsers.ToArray(), blockers.ToArray());
     }
 
     public bool SameWindow(ExplorerWindow window) =>
@@ -73,6 +79,27 @@ internal sealed class ExplorerWindows(VirtualDesktops desktops)
 
     public bool RequestClose(ExplorerWindow window) => SameWindow(window) &&
         PostMessage(window.Handle, 0x0010, 0, 0); // WM_CLOSE preserves the regular window close path.
+
+    public static BrowserHandle? ReadBrowser(nint handle)
+    {
+        if (handle == 0 || GetWindowClass(handle) != "Chrome_WidgetWin_1") return null;
+        uint thread = GetWindowThreadProcessId(handle, out var pid);
+        if (thread == 0) return null;
+        try
+        {
+            using var process = Process.GetProcessById(checked((int)pid));
+            var exe = process.MainModule?.FileName;
+            if (!BrowserState.IsExecutable(exe)) return null;
+            return new BrowserHandle(handle, pid, thread, exe!, process.StartTime.ToUniversalTime().Ticks);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    public static bool RequestClose(BrowserHandle window) =>
+        ReadBrowser(window.Handle) == window && PostMessage(window.Handle, 0x0010, 0, 0);
 
     public static void OpenFolder(string path)
     {
@@ -157,13 +184,13 @@ internal sealed class ExplorerWindows(VirtualDesktops desktops)
         return buffer.ToString();
     }
 
-    private static string Label(nint handle, string windowClass)
+    internal static string Label(nint handle, string windowClass)
     {
         var buffer = new StringBuilder(512);
         return GetWindowText(handle, buffer, buffer.Capacity) == 0 ? windowClass : buffer.ToString();
     }
 
-    private static WindowLayout? ReadLayout(nint handle)
+    internal static WindowLayout? ReadLayout(nint handle)
     {
         var placement = new Placement { Length = (uint)Marshal.SizeOf<Placement>() };
         if (!GetWindowPlacement(handle, ref placement)) return null;

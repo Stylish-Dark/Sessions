@@ -5,7 +5,7 @@ namespace WindowsSessions;
 
 internal sealed record FolderState(string Path, WindowLayout? Layout);
 internal sealed record WindowLayout(int Left, int Top, int Width, int Height, int Show, string Monitor, uint Dpi);
-internal sealed record Session(Guid Id, string Name, Guid? DesktopId, int DesktopOrder, FolderState[] Folders, bool RestorePending = false);
+internal sealed record Session(Guid Id, string Name, Guid? DesktopId, int DesktopOrder, FolderState[] Folders, bool RestorePending = false, BrowserState[]? Browsers = null);
 internal sealed record Catalog(int Version, Session[] Sessions);
 
 internal sealed class SessionStore(string directory)
@@ -36,6 +36,8 @@ internal sealed class SessionStore(string directory)
         if (catalog is not { Version: 1, Sessions: not null } ||
             catalog.Sessions.Any(s => s is null || s.Id == Guid.Empty || string.IsNullOrWhiteSpace(s.Name) ||
                 s.DesktopId == Guid.Empty || s.DesktopOrder < 0 || s.Folders is null ||
+                s.Browsers?.Any(b => b is not { IsValid: true }) == true ||
+                s.Browsers?.Select(b => b.Key).Distinct().Count() < s.Browsers?.Length ||
                 s.Folders.Any(f => f is null || !SafeFolder.IsPath(f.Path) ||
                     f.Layout is { } rect && (rect.Width <= 0 || rect.Height <= 0))) ||
             catalog.Sessions.Select(s => s.Id).Distinct().Count() != catalog.Sessions.Length ||

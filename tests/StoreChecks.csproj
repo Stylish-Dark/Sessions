@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/BrowserState.cs" Link="BrowserState.cs" />
     <Compile Include="../src/SessionStore.cs" Link="SessionStore.cs" />
   </ItemGroup>
 </Project>

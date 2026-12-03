@@ -5,8 +5,14 @@ namespace WindowsSessions;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == BrowserWire.ExtensionOrigin)
+        {
+            BrowserWire.RunHost(args).GetAwaiter().GetResult();
+            return;
+        }
+
         using var instance = new Mutex(false, @"Local\WindowsSessions");
         try
         {
@@ -27,7 +33,8 @@ internal static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var store = new SessionStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Windows Sessions"));
-            Application.Run(new SessionsForm(new SessionManager(store)));
+            using var browser = new BrowserBridge();
+            Application.Run(new SessionsForm(new SessionManager(store, browser)));
         }
         finally { instance.ReleaseMutex(); }
     }

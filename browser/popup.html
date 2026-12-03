@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Windows Sessions</title>
+<style>
+    body { font: 14px system-ui; width: 260px; padding: 12px; }
+    form { display: grid; gap: 9px; }
+    input, button { font: inherit; padding: 5px; }
+    #status { margin-bottom: 0; }
+</style>
+<form>
+    <label for="directory">Profile folder (optional)</label>
+    <input id="directory" maxlength="64" placeholder="Default or Profile 1">
+    <button>Link this browser window</button>
+</form>
+<p id="status" role="status"></p>
+<script src="popup.js"></script>
+</html>

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Windows Sessions",
+  "version": "0.2.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAviC2aD1Piru2S9620ZRC0HihTmGgY4DOnecmjcL5rHCP1miTUDU9XpnntF0MeAnwPpygoPfcSY340N5sHDx9KGiE3CrbTv7WO6LX3Djx7lvFPTEzk4yZrDlmpCxVzjz9rnhOWPAAmEKwyTTK6q6S9VJg3pkFsUl3LClqZ0uKPapiLn1NiZ1DriGrw46KmMaqHw9Z1cD4Z1whyuYvP39yGGhatlgV9JbiNDFucehLy6KiaeJDg9O5wqzrFkeX/AJ6KQ+zvPtj86JHCtoz+WNFD3i8ObwE8rUXvVOYACWze2/hFrhtJl3hzhCrlcF26ZI24UuHJzvU3X0HFD865J6tlQIDAQAB",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "nativeMessaging",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
