@@ -1,0 +1,66 @@
+using WindowsSessions;
+
+var directory = Path.Combine(Path.GetTempPath(), "WindowsSessions-check-" + Guid.NewGuid());
+try
+{
+    var store = new SessionStore(directory);
+    Expect(store.Load().Sessions.Length == 0, "Empty installation");
+
+    string folder = @"C:\Users\Example\Project";
+    var layout = new WindowLayout(-500, 100, 800, 680, 3, @"\\.\DISPLAY2", 144);
+    var session = new Session(Guid.NewGuid(), "Project", Guid.NewGuid(), 2, [new FolderState(folder, layout)]);
+    store.Put(session);
+    var loaded = new SessionStore(directory).Load().Sessions.Single();
+    Expect(loaded.Id == session.Id && loaded.DesktopId == session.DesktopId && loaded.DesktopOrder == 2 &&
+        loaded.Folders.Single() == session.Folders.Single(), "Durable snapshot round trip");
+
+    store.Put(session with { DesktopId = null, Name = "Saved project" });
+    loaded = store.Load().Sessions.Single();
+    Expect(loaded.DesktopId is null && loaded.Name == "Saved project", "Closed binding round trip");
+    var primary = Path.Combine(directory, "sessions.json");
+    var backup = Path.Combine(directory, "sessions.previous.json");
+    File.WriteAllText(primary, "{incomplete");
+    loaded = store.Load().Sessions.Single();
+    Expect(loaded.DesktopId == session.DesktopId, "Corrupt primary uses previous generation");
+
+    var restore = session with { Name = "Recovered", DesktopId = Guid.NewGuid(), RestorePending = true };
+    store.Put(restore);
+    Expect(store.Load().Sessions.Single().RestorePending, "Interrupted restore flag round trip");
+    File.WriteAllText(primary, "invalid again");
+    Expect(store.Load().Sessions.Single().Name == session.Name, "Recovery write preserves previous valid backup");
+
+    store.Put(restore);
+    var other = new Session(Guid.NewGuid(), "Other", null, 0, []);
+    store.Put(other);
+    store.Delete(restore.Id);
+    Expect(store.Load().Sessions.Single().Id == other.Id, "Delete affects only selected session");
+
+    File.WriteAllText(primary, "{\"Version\":2,\"Sessions\":[]}");
+    File.WriteAllText(backup, "bad backup");
+    try
+    {
+        store.Put(session);
+        throw new Exception("An unreadable catalog was overwritten.");
+    }
+    catch (InvalidDataException)
+    {
+        Expect(File.ReadAllText(backup) == "bad backup" && File.ReadAllText(primary).Contains("\"Version\":2"),
+            "Unreadable state remains intact");
+    }
+
+    Expect(SafeFolder.IsPath(@"C:\") && SafeFolder.IsPath(folder) && !SafeFolder.IsPath(@"C:\folder,option") &&
+        !SafeFolder.IsPath(@"\\server\share") && !SafeFolder.IsPath("file:///C:/folder") &&
+        !SafeFolder.IsPath(null), "Folder argument policy");
+
+    Console.WriteLine("All Windows Sessions storage checks passed.");
+}
+finally
+{
+    if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+}
+
+static void Expect(bool condition, string name)
+{
+    if (!condition) throw new Exception("Failed: " + name);
+    Console.WriteLine("PASS " + name);
+}
