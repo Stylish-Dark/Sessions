@@ -7,7 +7,9 @@ internal sealed class SessionsForm : Form
     private readonly Label feedback = new();
     private readonly NotifyIcon tray = new();
     private readonly FlowLayoutPanel commands = new();
-    private readonly Button create, open, rename, save, close, delete, refresh;
+    private readonly Button create, open, rename, suspend, save, close, delete, refresh;
+    private readonly DesktopSuspension suspension = new();
+    private readonly System.Windows.Forms.Timer suspensionTimer = new() { Interval = 600 };
     private readonly ToolStripMenuItem recover = new("Restore Last Save");
     private readonly ToolStripMenuItem exit = new("Exit");
     private bool busy;
@@ -18,7 +20,7 @@ internal sealed class SessionsForm : Form
         this.manager = manager;
         Text = "Windows Sessions";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(655, 355);
+        ClientSize = new Size(710, 355);
         MinimumSize = new Size(530, 285);
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -39,7 +41,11 @@ internal sealed class SessionsForm : Form
         rows.ItemActivate += (_, _) => open?.PerformClick();
         rows.ContextMenuStrip = new ContextMenuStrip();
         rows.ContextMenuStrip.Items.Add(recover);
-        recover.Click += async (_, _) => await WithSelection(manager.Recover, "Saved state restored");
+        recover.Click += async (_, _) => await WithSelection(row =>
+        {
+            if (row.Desktop is { } desktop) suspension.Resume(desktop.Id);
+            return manager.Recover(row);
+        }, "Saved state restored");
         layout.Controls.Add(rows, 0, 0);
 
         commands.Dock = DockStyle.Fill;
@@ -54,7 +60,18 @@ internal sealed class SessionsForm : Form
             if (name is not null) manager.New(name);
             return Task.CompletedTask;
         }, "Ready"));
-        open = Add("Open", () => WithSelection(manager.Open, "Session opened"));
+        open = Add("Open", () => WithSelection(row =>
+        {
+            if (row.Desktop is { } desktop) suspension.Resume(desktop.Id);
+            return manager.Open(row);
+        }, "Session opened"));
+        suspend = Add("Suspend", ToggleSuspension);
+        suspensionTimer.Tick += (_, _) =>
+        {
+            if (busy) return;
+            if (suspension.CheckDesktops()) RefreshRows();
+            if (!suspension.Any) suspensionTimer.Stop();
+        };
         rename = Add("Rename", () => WithSelection(row =>
         {
             var name = EnterName(row.Name);
@@ -101,6 +118,8 @@ internal sealed class SessionsForm : Form
         };
         FormClosed += (_, _) =>
         {
+            suspensionTimer.Dispose();
+            suspension.Dispose();
             tray.Visible = false;
             tray.ContextMenuStrip?.Dispose();
             rows.ContextMenuStrip?.Dispose();
@@ -147,6 +166,27 @@ internal sealed class SessionsForm : Form
         {
             feedback.Text = error.Message;
         }
+    }
+
+    private Task ToggleSuspension()
+    {
+        if (Selected?.Desktop is not { } desktop) return Task.CompletedTask;
+        return Run(() =>
+        {
+            if (suspension.Resume(desktop.Id))
+            {
+                feedback.Text = "Processes resumed";
+                return Task.CompletedTask;
+            }
+
+            var result = suspension.Suspend(desktop.Id);
+            feedback.Text = result.Suspended == 0
+                ? "No eligible window processes could be suspended"
+                : result.Skipped == 0 ? $"Suspended {result.Suspended} process(es)"
+                : $"Suspended {result.Suspended} process(es). Left {result.Skipped} running";
+            if (suspension.Any) suspensionTimer.Start();
+            return Task.CompletedTask;
+        }, null);
     }
 
     private Task WithSelection(Func<DesktopRow, Task> action, string done) =>
@@ -219,7 +259,9 @@ internal sealed class SessionsForm : Form
                 rows.Items.Clear();
                 foreach (var row in current)
                 {
-                    var item = new ListViewItem([row.Name, row.State]) { Tag = row };
+                    string state = row.Desktop is { } desktop && suspension.Contains(desktop.Id)
+                        ? "Suspended processes" : row.State;
+                    var item = new ListViewItem([row.Name, state]) { Tag = row };
                     rows.Items.Add(item);
                     if ((selected?.Session is { } old && row.Session?.Id == old.Id) ||
                         (selected?.Desktop is { } prior && row.Desktop?.Id == prior.Id))
@@ -246,7 +288,10 @@ internal sealed class SessionsForm : Form
         exit.Enabled = !busy;
         open.Enabled = rename.Enabled = available;
         open.Text = row?.Desktop is not null && row.Session?.RestorePending == true ? "Retry Restore" : "Open";
-        save.Enabled = close.Enabled = available && row?.Desktop is not null && row.Session?.RestorePending != true;
+        bool frozen = row?.Desktop is { } desktop && suspension.Contains(desktop.Id);
+        suspend.Enabled = available && row?.Desktop is not null;
+        suspend.Text = frozen ? "Resume" : "Suspend";
+        save.Enabled = close.Enabled = available && !frozen && row?.Desktop is not null && row.Session?.RestorePending != true;
         delete.Enabled = recover.Enabled = available && row?.Session is not null;
     }
 

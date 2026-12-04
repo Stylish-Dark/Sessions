@@ -10,11 +10,12 @@ Use the Windows x64 preview build on Windows 11 24H2 or 25H2 (build 26100 or 262
 - **Save** writes the desktop name, position in Task View, along with supported Explorer folders, browser tabs and window placement to local storage.
 - **Save & Close** commits the snapshot first. It requests ordinary window closure, checks for remaining windows, then removes the native desktop.
 - **Open** switches to an open desktop or recreates a saved desktop. **Retry Restore** fills in missing folders after an interrupted close or restore. A row's context menu exposes **Restore Last Save** for a desktop that stayed open.
+- **Suspend / Resume** pauses eligible window processes on another desktop and releases them when you switch back to it, click Resume, or exit the utility. It requires no browser setup or saved snapshot. Processes with windows on multiple desktops, pinned windows, Windows shell processes, and processes without an identifiable window stay running. Suspension targets CPU activity. It keeps the process state in memory.
 - **Rename** updates the native desktop or saved name. **Delete Save** removes the saved entry from the current catalog. Closing the utility window hides it in the system tray.
 
 ## Current scope
 
-Explorer support covers windows with one confirmed tab on a drive-letter folder. Additional Explorer tabs, open editor documents, Firefox, terminals and suspension are pending. An unrecognized window or unlinked browser in the selected desktop blocks Save & Close before any window is closed. Pinned windows remain independent. Desktop operations and restoration still need interactive Windows testing.
+Explorer support covers windows with one confirmed tab on a drive-letter folder. Additional Explorer tabs, open editor documents, Firefox and terminals are pending for Save & Close. An unrecognized window or unlinked browser in the selected desktop blocks Save & Close before any window is closed. Pinned windows remain independent. Desktop operations and restoration still need interactive Windows testing.
 
 Saved state is stored under `%LOCALAPPDATA%\Windows Sessions`. The local catalog keeps its previous readable generation. Recovery after an interrupted close or restore never repeats a shutdown automatically.
 
@@ -49,5 +50,12 @@ dotnet publish src/WindowsSessions.csproj -c Release -r win-x64 --self-contained
 5. Remove a saved folder before reopening. Confirm the UI reports incomplete restoration, retains the saved entry and can retry without duplicating existing matched folders.
 6. Link a Chrome or Edge window on each of two desktops, using the same profile. Save & Close one desktop with pinned and grouped tabs. Confirm the other desktop's browser stays open, then reopen and compare the tabs and groups. For Opera, start by checking host registration and retry after switching profiles. Repeat after the browser is fully exited and after restarting Windows.
 7. Repeat after changing display topology and across the targeted Windows builds. Record the exact OS build, Explorer version and which cases pass.
+
+### Interactive suspension test
+
+1. Open a standalone application on Desktop 2 and leave Desktop 1 active. Select Desktop 2 and click **Suspend**. In Task Manager or Process Explorer, confirm the application stops using CPU.
+2. Click **Resume**. Repeat, then switch to Desktop 2 with Win+Ctrl+Right and confirm it resumes automatically.
+3. Put windows that share one process on both desktops and repeat. The shared process should remain running while an unrelated eligible process on Desktop 2 suspends.
+4. Suspend a test application again, then close the utility via its tray **Exit** command. Also test terminating the utility in Task Manager. Windows should release the process state object in both cases and resume the suspended application. Do not use unsaved work as the test case.
 
 The private desktop COM declarations were adapted from MScholtes/VirtualDesktop at revision `a725cbd3cdb9e977678eeaf034a7cc96d2e74bc6`. See `THIRD-PARTY-NOTICES.txt`.

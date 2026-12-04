@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../src/BrowserState.cs" Link="BrowserState.cs" />
     <Compile Include="../src/SessionStore.cs" Link="SessionStore.cs" />
+    <Compile Include="../src/SuspensionSelection.cs" Link="SuspensionSelection.cs" />
   </ItemGroup>
 </Project>

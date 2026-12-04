@@ -68,6 +68,18 @@ try
         !(content with { Groups = [] }).IsValid &&
         !(browser with { ProfileDirectory = @"..\Other" }).IsValid, "Invalid browser URLs, groups and profiles rejected");
 
+    var target = Guid.NewGuid();
+    var otherDesktop = Guid.NewGuid();
+    var pinned = Guid.Parse("C2DDEA68-66F2-4CF9-8264-1BFD00FBBBAC");
+    var windows = new ProcessWindow[]
+    {
+        new(1, target), new(1, target), new(2, target), new(2, otherDesktop),
+        new(3, target), new(3, pinned), new(4, target), new(4, null),
+        new(5, otherDesktop), new(6, target)
+    };
+    Expect(SuspensionSelection.OnDesktop(windows, target).SequenceEqual(new uint[] { 1, 6 }),
+        "Suspend only processes whose observed windows belong to the target desktop");
+
     Console.WriteLine("All Windows Sessions storage checks passed.");
 }
 finally
